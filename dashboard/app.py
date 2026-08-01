@@ -259,6 +259,12 @@ with col_result:
                     image_result  = state.get("image_assessment") or {}
                     policy_basis  = state.get("policy_basis", "none")
 
+                    if verdict == "blocked":
+                        st.error(
+                            f"🚫 INPUT BLOCKED — {state.get('guardrail_reason', 'guardrail triggered')}"
+                        )
+                        st.stop()
+
                     # Verdict badge
                     if verdict == "contradicted":
                         st.error(f"⚠️ CONTRADICTED — {risk_level.upper()} RISK")

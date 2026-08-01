@@ -3,9 +3,23 @@ Concord — LangGraph Pipeline
 
 Wires all agents into a stateful graph:
 
-START → evidence_node → image_node → contradiction_node
-          → [if needs_policy_check] → rag_node → verdict_node → END
-          → [if confident]          → verdict_node → END
+START
+  ↓
+guardrail_node      ← NEW: validates input before anything else
+  ↓
+[if input is safe]
+  ↓
+evidence_node
+  ↓
+image_node
+  ↓
+contradiction_node
+  ↓
+[conditional RAG]
+  ↓
+verdict_node
+  ↓
+END
 """
 
 import json
@@ -21,10 +35,43 @@ from pipeline.state import ConcordState
 from agents.evidence_agent import run_evidence_agent
 from agents.image_agent import run_image_agent
 from agents.contradiction_agent import run_contradiction_agent, CONFIDENCE_THRESHOLD
+from utils.guardrails import run_input_guardrails, run_field_guardrails
 
 
 # ── Node functions ───────────────────────────────────────────────────
 # Each node takes the full state, does one job, returns updated state.
+
+def _blocked_state(state: ConcordState, reason: str) -> ConcordState:
+    return {
+        **state,
+        "guardrail_passed": False,
+        "guardrail_reason": reason,
+        "verdict": "blocked",
+        "risk_level": "high",
+        "explanation": f"Input rejected by guardrails: {reason}",
+        "requires_manual_review": True,
+        "confidence": 0.0,
+        "needs_policy_check": False,
+        "contradictions": [],
+        "retrieved_policies": [],
+        "policy_basis": "guardrails",
+    }
+
+
+def guardrail_node(state: ConcordState) -> ConcordState:
+    """Rejects unsafe input before any model call is made."""
+    passed, reason = run_input_guardrails(
+        state["application_text"],
+        state["id_document_text"],
+    )
+    if not passed:
+        return _blocked_state(state, reason)
+
+    return {
+        **state,
+        "guardrail_passed": True,
+        "guardrail_reason": "",
+    }
 
 def evidence_node(state: ConcordState) -> ConcordState:
     """Runs evidence extraction agent on application + ID text."""
@@ -57,6 +104,13 @@ def image_node(state: ConcordState) -> ConcordState:
 
 def contradiction_node(state: ConcordState) -> ConcordState:
     """Compares fields, scores confidence, sets needs_policy_check."""
+    passed, reason = run_field_guardrails(
+        state.get("application_fields") or {},
+        state.get("id_document_fields") or {},
+    )
+    if not passed:
+        return _blocked_state(state, reason)
+
     return run_contradiction_agent(state)
 
 
@@ -89,6 +143,9 @@ def verdict_node(state: ConcordState) -> ConcordState:
     Final node. Produces the verdict using all available evidence
     including retrieved policies if the RAG node ran.
     """
+    if state.get("verdict") == "blocked":
+        return state
+
     contradictions = state.get("contradictions") or []
     image = state.get("image_assessment") or {}
     policies = state.get("retrieved_policies") or []
@@ -154,6 +211,7 @@ def build_pipeline() -> StateGraph:
     graph = StateGraph(ConcordState)
 
     # Add nodes
+    graph.add_node("guardrail_node", guardrail_node)
     graph.add_node("evidence_node", evidence_node)
     graph.add_node("image_node", image_node)
     graph.add_node("contradiction_node", contradiction_node)
@@ -161,7 +219,15 @@ def build_pipeline() -> StateGraph:
     graph.add_node("verdict_node", verdict_node)
 
     # Add edges
-    graph.set_entry_point("evidence_node")
+    graph.set_entry_point("guardrail_node")
+    graph.add_conditional_edges(
+        "guardrail_node",
+        lambda s: "evidence_node" if s.get("guardrail_passed") else END,
+        {
+            "evidence_node": "evidence_node",
+            END: END,
+        },
+    )
     graph.add_edge("evidence_node", "image_node")
     graph.add_edge("image_node", "contradiction_node")
 

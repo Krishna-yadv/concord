@@ -31,7 +31,7 @@ Each field has a comment explaining:
 - What it contains
 """
 
-from typing import TypedDict, Optional
+from typing import Optional, TypedDict
 
 
 class ConcordState(TypedDict):
@@ -84,3 +84,9 @@ class ConcordState(TypedDict):
     explanation: Optional[str]          # human-readable reason for verdict
     requires_manual_review: Optional[bool]
     policy_basis: Optional[str]         # which rule(s) backed the verdict
+
+    # ── Guardrail output ───────────────────────────────────
+    # Written by: guardrail_node or contradiction_node on rejection
+    # Read by: dashboard, eval benchmark
+    guardrail_passed: Optional[bool]
+    guardrail_reason: Optional[str]

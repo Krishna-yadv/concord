@@ -1,4 +1,4 @@
-# Concord — Cross-Modal KYC Identity Fraud Detection
+# MultiVerify- Multi-Agent Verification Pipeline with Agentic RAG and Fine-Tuned LLM
 
 A multi-agent, multimodal AI system that detects identity fraud in KYC onboarding by cross-checking three independent evidence sources — application form, ID document, and verification photo — catching contradictions that single-modality checks miss.
 

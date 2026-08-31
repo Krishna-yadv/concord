@@ -19,6 +19,7 @@ import base64
 import io
 import os
 import re
+import time
 from pathlib import Path
 
 from google import genai
@@ -27,7 +28,9 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-MODEL = "models/gemini-flash-latest"
+# Google has deprecated the older flash alias. Use the currently supported
+# model name explicitly to avoid 404 model-not-found errors.
+MODEL = "models/gemini-3.6-flash"
 
 # ── Prompts ───────────────────────────────────────────────────────────
 
@@ -86,18 +89,42 @@ def _call_gemini_vision(image_bytes: bytes, prompt: str, mime_type: str = "image
     Works with JPEG, PNG, and PDF page renders.
     """
     client = genai.Client(api_key=os.environ.get("GOOGLE_API_KEY"))
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=[
-            types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-            prompt,
-        ],
-        config=types.GenerateContentConfig(
-            temperature=0,
-            max_output_tokens=2048,
-        ),
-    )
-    return response.text.strip()
+    last_error = None
+
+    for attempt in range(3):
+        try:
+            response = client.models.generate_content(
+                model=MODEL,
+                contents=[
+                    types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
+                    prompt,
+                ],
+                config=types.GenerateContentConfig(
+                    temperature=0,
+                    max_output_tokens=2048,
+                ),
+            )
+            return response.text.strip()
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            overloaded = (
+                "503" in message
+                or "unavailable" in message
+                or "429" in message
+                or "resource exhausted" in message
+                or "too many requests" in message
+            )
+            if overloaded and attempt < 2:
+                wait_time = (attempt + 1) * 2
+                print(f"Gemini API busy, retrying in {wait_time}s (attempt {attempt + 1}/3)...")
+                time.sleep(wait_time)
+                continue
+            raise
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("Gemini request failed without an error details")
 
 
 def _pdf_to_images(pdf_bytes: bytes) -> list[bytes]:

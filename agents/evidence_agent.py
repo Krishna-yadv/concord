@@ -39,11 +39,17 @@ from groq import Groq
 load_dotenv(Path(__file__).parent.parent / ".env")
 
 # --- Model choice ---
-# We use llama-3.1-8b-instant: free on Groq, fast, good at structured
-# extraction tasks, and small enough that we won't hit rate limits
-# during development. If you ever want to test quality differences,
-# swap this string to "mixtral-8x7b-32768" and re-run.
-MODEL = "llama-3.1-8b-instant"
+# Groq aliases change over time, so prefer an env override with a safe
+# default that is currently available to this account. If your account does
+# not have access to the default, set GROQ_MODEL in .env to a model that is
+# enabled for your Groq account.
+DEFAULT_MODELS = [
+    "qwen/qwen3.8-27b",
+    "allam-2-7b",
+    "openai/gpt-oss-20b",
+]
+MODEL = os.getenv("GROQ_MODEL") or DEFAULT_MODELS[0]
+MODEL_CANDIDATES = [MODEL, *[m for m in DEFAULT_MODELS if m != MODEL]]
 
 client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
@@ -87,15 +93,29 @@ def extract_fields(text: str, source_label: str) -> dict:
     """
     prompt = EXTRACTION_PROMPT.format(text=text)
 
-    response = client.chat.completions.create(
-        model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0,      # 0 = deterministic, critical for extraction
-                            # tasks where you want the same answer every
-                            # time, not creative variation
-        max_tokens=300,     # extraction output is always short; this
-                            # saves tokens and speeds up the call
-    )
+    last_error = None
+    response = None
+
+    for model_name in MODEL_CANDIDATES:
+        try:
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0,      # 0 = deterministic, critical for extraction
+                                    # tasks where you want the same answer every
+                                    # time, not creative variation
+                max_tokens=300,     # extraction output is always short; this
+                                    # saves tokens and speeds up the call
+            )
+            break
+        except Exception as exc:
+            last_error = exc
+            message = str(exc).lower()
+            if "model_not_found" not in message and "does not exist" not in message and "do not have access" not in message:
+                raise
+
+    if response is None:
+        raise last_error
 
     raw = response.choices[0].message.content.strip()
 
